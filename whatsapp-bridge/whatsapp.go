@@ -373,6 +373,9 @@ func (r *WhatsAppRuntime) buildMessage(ctx context.Context, draft FrozenDraft) (
 	if p.Kind == "text" {
 		return &waE2E.Message{Conversation: proto.String(p.Message)}, record, nil
 	}
+	if p.Kind == "poll" {
+		return r.client.BuildPollCreation(p.Message, p.Options, 1), record, nil
+	}
 	a := p.Attachment
 	mediaType, kind := mediaTypeFor(a.MIME)
 	up, err := r.transport.Upload(ctx, draft.Media, mediaType)

@@ -270,13 +270,21 @@ func (a *api) download(w http.ResponseWriter, r *http.Request) {
 
 func validateSendInput(in SendInput) error {
 	recipientOK := phoneRecipient.MatchString(in.Recipient) || jidRecipient.MatchString(in.Recipient)
-	if !recipientOK || len(in.Message) > maxMessageBytes || !utf8.ValidString(in.Message) {
+	if !recipientOK || len(in.Message) > maxMessageBytes || !utf8.ValidString(in.Message) ||
+		(in.Kind != "poll" && len(in.Options) != 0) {
 		return ErrInvalidRequest
 	}
 	switch in.Kind {
 	case "text":
 		if in.Message == "" || in.MediaID != "" {
 			return ErrInvalidRequest
+		}
+	case "poll":
+		if in.Message == "" || in.MediaID != "" {
+			return ErrInvalidRequest
+		}
+		if err := validatePoll(in.Message, in.Options); err != nil {
+			return err
 		}
 	case "file", "voice":
 		if in.MediaID == "" || len(in.MediaID) > 128 || strings.ContainsAny(in.MediaID, `/\`) || in.MediaID == "." || in.MediaID == ".." {

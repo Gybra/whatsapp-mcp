@@ -49,7 +49,7 @@ type SendInput struct {
 	Recipient string   `json:"recipient"`
 	Message   string   `json:"message"`
 	MediaID   string   `json:"media_id"`
-	Options   []string `json:"options"`
+	Options   []string `json:"options,omitempty"`
 }
 
 type AttachmentView struct {
@@ -67,7 +67,7 @@ type ApprovalPayload struct {
 	RecipientJID string          `json:"recipient_jid"`
 	Message      string          `json:"message"`
 	Kind         string          `json:"kind"`
-	Options      []string        `json:"options"`
+	Options      []string        `json:"options,omitempty"`
 	Attachment   *AttachmentView `json:"attachment"`
 	ExpiresAt    int64           `json:"expires_at"`
 }
@@ -303,7 +303,7 @@ func validateDraft(d FrozenDraft) error {
 	in, p := d.Input, d.Payload
 	invalid := in.Kind != p.Kind || in.Message != p.Message || in.Recipient == "" || p.RecipientJID == "" ||
 		len(in.Message) > maxMessageBytes || !utf8.ValidString(in.Message) || len(d.Media) > maxMediaBytes
-	if invalid {
+	if invalid || (in.Kind != "poll" && (len(in.Options) != 0 || len(p.Options) != 0)) {
 		return ErrInvalidRequest
 	}
 	switch in.Kind {
@@ -357,7 +357,7 @@ func validatePoll(question string, options []string) error {
 	}
 	seen := make(map[string]struct{}, len(options))
 	for _, option := range options {
-		if option == "" || len(option) > pollOptionBytes || !utf8.ValidString(option) {
+		if option == "" || len(option) > pollOptionBytes || !utf8.ValidString(option) || strings.ContainsAny(option, "\r\n") {
 			return ErrInvalidRequest
 		}
 		key := strings.ToLower(strings.TrimSpace(option))

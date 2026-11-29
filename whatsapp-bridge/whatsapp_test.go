@@ -253,6 +253,35 @@ func TestAdapterSendRequiresFrozenDraft(t *testing.T) {
 	}
 }
 
+func TestAdapterSendsNativePoll(t *testing.T) {
+	runtime, transport := newTestRuntime(t, nil)
+	ctx := context.Background()
+	in := SendInput{Kind: "poll", Recipient: "12025550123", Message: "Question?", Options: []string{"Yes", "No"}}
+	draft, err := FreezeSend(ctx, runtime.cfg.DataDir, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Send(ctx, draft); err != nil {
+		t.Fatal(err)
+	}
+	if len(transport.sent) != 1 || transport.to[0] != adaPN || len(transport.uploads) != 0 {
+		t.Fatalf("expected one poll to the approved recipient without a media upload")
+	}
+	msg := transport.sent[0]
+	if got := len(msg.GetMessageContextInfo().GetMessageSecret()); got != 32 {
+		t.Fatalf("message secret length = %d, want 32", got)
+	}
+	poll := msg.GetPollCreationMessage()
+	if poll.GetName() != in.Message || poll.GetSelectableOptionsCount() != 1 || len(poll.GetOptions()) != len(in.Options) {
+		t.Fatal("poll question, selection count, or option count differs")
+	}
+	for i, option := range poll.GetOptions() {
+		if option.GetOptionName() != in.Options[i] {
+			t.Errorf("option %d = %q, want %q", i, option.GetOptionName(), in.Options[i])
+		}
+	}
+}
+
 func TestOfflineSyncSignalled(t *testing.T) {
 	runtime, _ := newTestRuntime(t, nil)
 	select {

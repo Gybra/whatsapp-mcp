@@ -10,7 +10,7 @@ Every outgoing WhatsApp operation (text, file, voice message or poll) is sent on
 
 ## Flow
 
-1. The client submits a `SendInput`. The bridge validates it, resolves the recipient and freezes the exact text and attachment bytes. Nothing is uploaded to WhatsApp yet.
+1. The client submits a `SendInput`. The bridge validates it, resolves the recipient and freezes the exact text, ordered poll options and attachment bytes. Nothing is uploaded to WhatsApp yet.
 2. The bridge returns a `DraftView`: the exact payload bytes the approver must display, and a challenge to sign.
 3. The approver checks the challenge against the payload and its own key, shows the full payload to the user and, after confirmation, signs the challenge.
 4. The client sends the original `SendInput` together with an `ApprovalProof`. The bridge verifies the signature, the expiry, the approver and that the input is byte-for-byte the one it froze, then sends the frozen bytes.
@@ -27,7 +27,7 @@ All JSON field names are as listed. Binary values are standard base64 with paddi
 | `recipient` | string | as submitted by the client |
 | `message` | string | text, or caption for media, or the question for a poll; UTF-8, at most 32 KiB |
 | `media_id` | string | empty for `text` and `poll` |
-| `options` | array of strings or `null` | a poll's answers: 2 to 12 distinct entries, each at most 100 bytes; `null` for every other kind |
+| `options` | array of strings | required for `poll`: 2 to 12 distinct answers in display order, each at most 100 bytes; omit for every other kind (nonempty options are rejected) |
 
 `ApprovalPayload`, the reviewed content, serialized in exactly this field order:
 
@@ -38,9 +38,13 @@ All JSON field names are as listed. Binary values are standard base64 with paddi
 | `recipient_jid` | string | resolved WhatsApp recipient |
 | `message` | string | identical to `SendInput.message` |
 | `kind` | string | identical to `SendInput.kind` |
-| `options` | array of strings or `null` | identical to `SendInput.options`; for a poll, the question in `message` is at most 255 bytes and the poll is single choice |
+| `options` | array of strings | identical to `SendInput.options` for `poll`; absent for every other kind |
 | `attachment` | object or `null` | `id`, `name`, `mime`, `size` (bytes) and `sha256` (lowercase hex) of the frozen file, at most 16 MiB; `null` for `text` and `poll` |
 | `expires_at` | number | Unix seconds |
+
+Polls are single choice. The question is at most 255 bytes; options may not contain carriage returns or line feeds. Option uniqueness is checked ignoring case and surrounding whitespace, but the exact text and order are signed.
+
+Omitting `options` preserves the original v1 request and signed payload for text, file and voice. These operations remain compatible between legacy and poll-aware clients and bridges. Polls require both a poll-aware bridge and an approver that displays the question and all options.
 
 `DraftView`: `draft_id`, `payload_b64` (the exact payload bytes), `challenge_b64`, `approver_id`, `expires_at`.
 

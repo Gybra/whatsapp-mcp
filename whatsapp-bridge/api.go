@@ -270,7 +270,8 @@ func (a *api) download(w http.ResponseWriter, r *http.Request) {
 
 func validateSendInput(in SendInput) error {
 	recipientOK := phoneRecipient.MatchString(in.Recipient) || jidRecipient.MatchString(in.Recipient)
-	if !recipientOK || len(in.Message) > maxMessageBytes || !utf8.ValidString(in.Message) {
+	if !recipientOK || len(in.Message) > maxMessageBytes || !utf8.ValidString(in.Message) ||
+		(in.Kind != "poll" && len(in.Options) != 0) {
 		return ErrInvalidRequest
 	}
 	switch in.Kind {

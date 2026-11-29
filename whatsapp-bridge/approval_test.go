@@ -411,9 +411,33 @@ func TestProtocolVector(t *testing.T) {
 		t.Fatal("challenge framing differs from the documented construction")
 	}
 
-	sent, err := h.manager.Consume(draft.Input, proof)
+	// The exact-byte comparison above keeps output readable by legacy clients.
+	// In the other direction, consume the original legacy input and proof,
+	// not the locally generated versions, against the new manager.
+	var legacy approvalFixture
+	if err := json.Unmarshal(want, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacyProof := ApprovalProof{DraftID: legacy.DraftID, SignatureB64: legacy.SignatureB64}
+	sent, err := h.manager.Consume(legacy.Input, legacyProof)
 	if err != nil || !bytes.Equal(sent.Media, media) {
-		t.Fatalf("fixture proof did not authorize the frozen draft: %v", err)
+		t.Fatalf("legacy fixture proof did not authorize the frozen draft: %v", err)
+	}
+}
+
+func TestNonPollDraftRejectsOptions(t *testing.T) {
+	for _, field := range []string{"input", "payload"} {
+		t.Run(field, func(t *testing.T) {
+			draft := fileDraft("report", []byte("fixture attachment"))
+			if field == "input" {
+				draft.Input.Options = []string{"Yes"}
+			} else {
+				draft.Payload.Options = []string{"Yes"}
+			}
+			if err := validateDraft(draft); !errors.Is(err, ErrInvalidRequest) {
+				t.Fatalf("non-poll %s options: %v", field, err)
+			}
+		})
 	}
 }
 
@@ -456,6 +480,8 @@ func TestValidatePoll(t *testing.T) {
 		{"duplicate case and space", "Question?", []string{"Yes", " yes "}},
 		{"invalid utf8 option", "Question?", []string{"Yes", string([]byte{0xff})}},
 		{"question too long", strings.Repeat("q", pollQuestionBytes+1), []string{"Yes", "No"}},
+		{"option with CR", "Question?", []string{"Yes", "N\ro"}},
+		{"option with LF", "Question?", []string{"Yes", "N\no"}},
 	}
 	for _, tc := range invalid {
 		t.Run("invalid/"+tc.name, func(t *testing.T) {

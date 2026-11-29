@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -260,6 +261,55 @@ func TestAPISendRequiresApproval(t *testing.T) {
 	}
 	if rec := a.request("POST", "/api/send", sendBody(fileInput, &fileProof)); errorCode(t, rec) != "approval_used" || a.sender.calls.Load() != 1 {
 		t.Fatalf("replay: %d %s, calls %d", rec.Code, rec.Body, a.sender.calls.Load())
+	}
+}
+
+func TestAPIRejectsNonPollOptions(t *testing.T) {
+	a := newAPITest(t)
+	for _, input := range []string{
+		`{"kind":"text","recipient":"12025550123","message":"hello","media_id":"","options":["Yes"]}`,
+		`{"kind":"file","recipient":"12025550123","message":"report","media_id":"report.pdf","options":["Yes"]}`,
+		`{"kind":"voice","recipient":"12025550123","message":"","media_id":"voice.ogg","options":["Yes"]}`,
+	} {
+		if rec := a.request("POST", "/api/drafts", input); rec.Code != http.StatusBadRequest || errorCode(t, rec) != "invalid_request" {
+			t.Errorf("draft with non-poll options: %d %s", rec.Code, rec.Body)
+		}
+		if rec := a.request("POST", "/api/send", sendBody(input, nil)); rec.Code != http.StatusBadRequest || errorCode(t, rec) != "invalid_request" {
+			t.Errorf("send with non-poll options: %d %s", rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestAPIPollApprovalBindsOptions(t *testing.T) {
+	a := newAPITest(t)
+	dir := t.TempDir()
+	a.freeze = func(ctx context.Context, in SendInput) (FrozenDraft, error) {
+		return FreezeSend(ctx, dir, in)
+	}
+	const input = `{"kind":"poll","recipient":"12025550123","message":"Question?","media_id":"","options":["Yes","No"]}`
+	for _, changed := range []string{
+		strings.Replace(input, `"No"`, `"Maybe"`, 1),
+		strings.Replace(input, `"Yes","No"`, `"No","Yes"`, 1),
+	} {
+		proof := signView(t, a.key, a.createDraft(t, input))
+		if rec := a.request("POST", "/api/send", sendBody(changed, &proof)); rec.Code != http.StatusForbidden || errorCode(t, rec) != "approval_invalid" || a.sender.calls.Load() != 0 {
+			t.Fatalf("changed poll reached send or was not rejected: %d %s, calls %d", rec.Code, rec.Body, a.sender.calls.Load())
+		}
+	}
+	view := a.createDraft(t, input)
+	payload, err := base64.StdEncoding.DecodeString(view.PayloadB64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reviewed struct {
+		Options json.RawMessage `json:"options"`
+	}
+	if err := json.Unmarshal(payload, &reviewed); err != nil || string(reviewed.Options) != `["Yes","No"]` {
+		t.Fatalf("signed poll options = %s, want [\"Yes\",\"No\"]: %v", reviewed.Options, err)
+	}
+	proof := signView(t, a.key, view)
+	if rec := a.request("POST", "/api/send", sendBody(input, &proof)); rec.Code != http.StatusOK || a.sender.calls.Load() != 1 {
+		t.Fatalf("approved poll: %d %s, calls %d", rec.Code, rec.Body, a.sender.calls.Load())
 	}
 }
 

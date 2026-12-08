@@ -17,9 +17,9 @@ const (
 )
 
 // runBridge runs the bridge until ctx ends or a client asks it to stop. Holding
-// the loopback port makes it the only bridge for this user. ready, if set, is
+// the instance's loopback port makes it the only bridge for that account. ready, if set, is
 // called once the API accepts requests.
-func runBridge(ctx context.Context, dataDir string, stderr io.Writer, ready func()) error {
+func runBridge(ctx context.Context, dataDir, address string, stderr io.Writer, ready func()) error {
 	if err := EnsurePrivateDir(dataDir); err != nil {
 		return err
 	}
@@ -34,7 +34,7 @@ func runBridge(ctx context.Context, dataDir string, stderr io.Writer, ready func
 	defer logFile.Close()
 	logger := slog.New(slog.NewTextHandler(io.MultiWriter(logFile, stderr), &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	listener, err := ListenLoopback()
+	listener, err := ListenLoopback(address)
 	if err != nil {
 		logger.Error("could not start", "error", err)
 		return err
@@ -66,6 +66,7 @@ func runBridge(ctx context.Context, dataDir string, stderr io.Writer, ready func
 		Status:         runtime.Status,
 		Shutdown:       stop,
 		Events:         events,
+		Address:        address,
 	}, approvals, func(ctx context.Context, in SendInput) (FrozenDraft, error) { return FreezeSend(ctx, dataDir, in) }, runtime, runtime)
 
 	switch err := runtime.Connect(ctx); {
@@ -74,7 +75,7 @@ func runBridge(ctx context.Context, dataDir string, stderr io.Writer, ready func
 	case err != nil:
 		logger.Warn("could not reach WhatsApp yet; retrying in the background")
 	}
-	logger.Info("bridge started", "address", apiAddress, "version", version)
+	logger.Info("bridge started", "address", address, "version", version)
 	if ready != nil {
 		ready()
 	}

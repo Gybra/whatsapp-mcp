@@ -30,13 +30,15 @@ var knownBridgeErrors = []error{
 // It never uses a proxy, never follows redirects and never retries a request.
 type BridgeClient struct {
 	baseURL string // where to connect; tests point it at a test server
+	address string // the Host the bridge answers to
 	token   string
 	http    *http.Client
 }
 
-func NewBridgeClient(token []byte) *BridgeClient {
+func NewBridgeClient(address string, token []byte) *BridgeClient {
 	return &BridgeClient{
-		baseURL: "http://" + apiAddress,
+		baseURL: "http://" + address,
+		address: address,
 		token:   hex.EncodeToString(token),
 		http: &http.Client{
 			Timeout:       bridgeTimeout,
@@ -107,7 +109,7 @@ func (c *BridgeClient) do(ctx context.Context, method, path string, body, result
 	if err != nil {
 		return ErrInvalidRequest
 	}
-	req.Host = apiAddress // the bridge only answers to its own address
+	req.Host = c.address // the bridge only answers to its own address
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

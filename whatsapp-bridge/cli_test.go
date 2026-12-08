@@ -67,7 +67,7 @@ func newCLIHarness(t *testing.T) *cliHarness {
 			h.stopped++
 			return nil
 		},
-		Link: func(_ context.Context, _ string, out func(LinkEvent), confirm func(string) (bool, error)) error {
+		Link: func(_ context.Context, _, _ string, out func(LinkEvent), confirm func(string) (bool, error)) error {
 			out(LinkEvent{Event: "qr", Modules: []string{"0000", "0110", "0110", "0000"}, ExpiresIn: 60})
 			out(LinkEvent{Event: "linked", Message: "linked"})
 			h.linked = true
@@ -282,7 +282,7 @@ func TestCLISetup(t *testing.T) {
 	// Rerunning keeps the existing session and asks nothing destructive.
 	token, _ := LoadToken(h.cli.DataDir)
 	h.console.answers, h.console.prompts = []bool{false}, nil
-	h.cli.Link = func(context.Context, string, func(LinkEvent), func(string) (bool, error)) error {
+	h.cli.Link = func(context.Context, string, string, func(LinkEvent), func(string) (bool, error)) error {
 		t.Fatal("setup relinked an already linked computer")
 		return nil
 	}
@@ -354,7 +354,7 @@ func TestBridgeDaemon(t *testing.T) {
 	var logs syncBuffer
 	ready := make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- runBridge(context.Background(), dataDir, &logs, func() { close(ready) }) }()
+	go func() { done <- runBridge(context.Background(), dataDir, apiAddress, &logs, func() { close(ready) }) }()
 	select {
 	case <-ready:
 	case err := <-done:
@@ -366,12 +366,12 @@ func TestBridgeDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := NewBridgeClient(token)
+	client := NewBridgeClient(apiAddress, token)
 	status, err := client.Status(context.Background())
 	if err != nil || status.State != "unpaired" {
 		t.Fatalf("status: %+v %v", status, err)
 	}
-	if _, err := ListenLoopback(); err == nil {
+	if _, err := ListenLoopback(apiAddress); err == nil {
 		t.Fatal("a second bridge could start alongside the first")
 	}
 	if err := client.Shutdown(context.Background()); err != nil {

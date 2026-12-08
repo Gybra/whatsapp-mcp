@@ -51,6 +51,7 @@ type APIConfig struct {
 	Status         func() RuntimeStatus
 	Shutdown       func() // stops the bridge gracefully; used by `whatsapp-mcp stop`
 	Events         *EventHub
+	Address        string // the instance's loopback host:port, the only Host accepted; empty means the default
 }
 
 // ReadService answers the read-only tools. Unknown tools and arguments fail with ErrInvalidRequest.
@@ -101,12 +102,20 @@ func NewAPI(cfg APIConfig, approvals *ApprovalManager, freeze func(context.Conte
 }
 
 // guard rejects browser and DNS-rebinding requests, then authenticates, before any routing or decoding.
+// address is the only Host the API answers to.
+func (a *api) address() string {
+	if a.cfg.Address == "" {
+		return apiAddress
+	}
+	return a.cfg.Address
+}
+
 func (a *api) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		h := r.Header
-		if r.Host != apiAddress || h.Get("Origin") != "" || h.Get("Sec-Fetch-Site") != "" || h.Get("Forwarded") != "" || h.Get("X-Forwarded-For") != "" {
+		if r.Host != a.address() || h.Get("Origin") != "" || h.Get("Sec-Fetch-Site") != "" || h.Get("Forwarded") != "" || h.Get("X-Forwarded-For") != "" {
 			writeCode(w, http.StatusForbidden, ErrUnauthorized.Error(), "")
 			return
 		}
@@ -365,9 +374,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Write(data)
 }
 
-// ListenLoopback listens on the fixed API address. It never binds a non-loopback interface.
-func ListenLoopback() (net.Listener, error) {
-	return listenLoopback(apiAddress)
+// ListenLoopback listens on an instance's API address. It never binds a non-loopback interface.
+func ListenLoopback(address string) (net.Listener, error) {
+	return listenLoopback(address)
 }
 
 func listenLoopback(address string) (net.Listener, error) {

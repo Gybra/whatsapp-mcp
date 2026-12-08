@@ -9,7 +9,7 @@ Only the latest release is supported.
 ## What the bridge protects
 
 - **Every outgoing message needs an approval** signed by the paired approver (the pi-whatsapp extension) for that exact recipient, text and file. Approvals are single use, expire after 120 seconds and are checked by the bridge itself, whichever program calls it. See [docs/approval-protocol-v1.md](docs/approval-protocol-v1.md).
-- **The local API** listens only on `127.0.0.1:8080`, requires a random 32-byte token on every request and rejects requests that come from web browsers or name another host.
+- **The local API** listens only on `127.0.0.1:8080` (an instance for another account: on its own port from 8100 to 8199), requires a random 32-byte token on every request and rejects requests that come from web browsers or name another host.
 - **Files:** sending reads only regular files placed in the `outbox` folder. Downloads get generated names. Obvious credential files and PEM private keys are refused.
 - **Data** is stored in the user's data directory with owner-only permissions. Logs contain no message contents, phone numbers, tokens or keys.
 

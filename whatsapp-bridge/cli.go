@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +18,10 @@ import (
 	"time"
 )
 
-const usageText = `Usage: whatsapp-mcp <command>
+const usageText = `Usage: whatsapp-mcp [--instance NAME] <command>
+
+--instance NAME selects another WhatsApp account, with its own data, port and
+autostart; without it whatsapp-mcp uses the default account.
 
 Set up and run:
   setup               Link this computer to WhatsApp and choose autostart (interactive)
@@ -46,10 +50,11 @@ type CLI struct {
 	Executable     string
 	Service        ServiceConfig
 	DataDir        string
+	Instance       Instance
 	Spawn          func(binary string, args ...string) error
-	Status         func(ctx context.Context) (APIStatus, error)
-	Shutdown       func(ctx context.Context) error
-	Link           func(ctx context.Context, dataDir string, out func(LinkEvent), confirm func(code string) (bool, error)) error
+	Status         func(ctx context.Context) (APIStatus, error) // nil: ask the bridge
+	Shutdown       func(ctx context.Context) error              // nil: ask the bridge
+	Link           func(ctx context.Context, dataDir, address string, out func(LinkEvent), confirm func(code string) (bool, error)) error
 	StartTimeout   time.Duration
 	WaitStep       time.Duration
 }
@@ -63,6 +68,7 @@ type CLIStatus struct {
 	Linked     bool   `json:"linked"`
 	ApproverID string `json:"approver_id"`
 	Autostart  bool   `json:"autostart"`
+	APIPort    int    `json:"api_port"` // 0 until a named instance first ran
 	DataDir    string `json:"data_dir"`
 	LogFile    string `json:"log_file"`
 }
@@ -85,30 +91,40 @@ func newCLI() *CLI {
 		Command: runCommand, Executable: executable, DataDir: dataDir, Spawn: spawnDetached,
 		Service: ServiceConfig{Platform: runtime.GOOS, BinaryPath: executable, Home: home, ConfigHome: configHome, UID: strconv.Itoa(os.Getuid()), TempDir: os.TempDir()},
 	}
-	c.Status = func(ctx context.Context) (APIStatus, error) {
-		client, err := c.client()
-		if err != nil {
-			return APIStatus{}, err
-		}
-		return client.Status(ctx)
-	}
-	c.Shutdown = func(ctx context.Context) error {
-		client, err := c.client()
-		if err != nil {
-			return err
-		}
-		return client.Shutdown(ctx)
-	}
 	c.Link = linkDevice
 	return c
 }
 
+// apiStatus and shutdown talk to the selected instance's bridge, unless a test replaced them.
+func (c *CLI) apiStatus(ctx context.Context) (APIStatus, error) {
+	if c.Status != nil {
+		return c.Status(ctx)
+	}
+	client, err := c.client()
+	if err != nil {
+		return APIStatus{}, err
+	}
+	return client.Status(ctx)
+}
+
+func (c *CLI) shutdown(ctx context.Context) error {
+	if c.Shutdown != nil {
+		return c.Shutdown(ctx)
+	}
+	client, err := c.client()
+	if err != nil {
+		return err
+	}
+	return client.Shutdown(ctx)
+}
+
 func (c *CLI) client() (*BridgeClient, error) {
 	token, err := LoadToken(c.DataDir)
-	if err != nil {
-		return nil, ErrBridgeUnreachable // never set up, so nothing can be running
+	address, _ := c.Instance.Address(c.DataDir, false)
+	if err != nil || address == "" {
+		return nil, ErrBridgeUnreachable // never set up or never run, so nothing can be running
 	}
-	return NewBridgeClient(token), nil
+	return NewBridgeClient(address, token), nil
 }
 
 // Run executes one command and returns the process exit code.
@@ -117,7 +133,11 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 		fmt.Fprintln(c.Stderr, "Error: cannot determine the data directory (is HOME or LOCALAPPDATA set?)")
 		return 1
 	}
-	err := c.dispatch(ctx, args)
+	instance := *c // --instance applies to this run only
+	err := instance.selectInstance(&args)
+	if err == nil {
+		err = instance.dispatch(ctx, args)
+	}
 	switch {
 	case errors.Is(err, errUsage):
 		fmt.Fprint(c.Stderr, usageText)
@@ -127,6 +147,24 @@ func (c *CLI) Run(ctx context.Context, args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// selectInstance consumes a leading --instance NAME and points the CLI at that instance.
+func (c *CLI) selectInstance(args *[]string) error {
+	if len(*args) == 0 || (*args)[0] != "--instance" {
+		return nil
+	}
+	if len(*args) < 2 {
+		return errUsage
+	}
+	instance, err := ParseInstance((*args)[1])
+	if err != nil {
+		return err
+	}
+	c.Instance, c.Service.Instance = instance, instance
+	c.DataDir = instance.DataDir(c.DataDir)
+	*args = (*args)[2:]
+	return nil
 }
 
 func (c *CLI) dispatch(ctx context.Context, args []string) error {
@@ -155,7 +193,13 @@ func (c *CLI) dispatch(ctx context.Context, args []string) error {
 	case "mcp":
 		return noArgs(func() error { return c.mcp(ctx) })
 	case "bridge":
-		return noArgs(func() error { return runBridge(ctx, c.DataDir, c.Stderr, nil) })
+		return noArgs(func() error {
+			address, err := c.Instance.Address(c.DataDir, true)
+			if err != nil {
+				return err
+			}
+			return runBridge(ctx, c.DataDir, address, c.Stderr, nil)
+		})
 	case "setup":
 		return noArgs(func() error { return c.setup(ctx) })
 	case "pair-pi":
@@ -217,20 +261,21 @@ func (c *CLI) dispatch(ctx context.Context, args []string) error {
 
 func (c *CLI) mcp(ctx context.Context) error {
 	token, err := LoadToken(c.DataDir)
-	if err != nil {
-		return errors.New("the WhatsApp bridge is not set up: run whatsapp-mcp setup first")
+	address, _ := c.Instance.Address(c.DataDir, false)
+	if err != nil || address == "" {
+		return errors.New("the WhatsApp bridge is not set up: run " + c.Instance.Command("setup") + " first")
 	}
 	// The model is told to copy files to send into the outbox, so it must exist.
 	if err := EnsurePrivateDir(filepath.Join(c.DataDir, outboxName)); err != nil {
 		return err
 	}
-	return RunMCP(ctx, NewBridgeClient(token), c.DataDir)
+	return RunMCP(ctx, NewBridgeClient(address, token), c.DataDir)
 }
 
 func (c *CLI) running(ctx context.Context) (APIStatus, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	status, err := c.Status(ctx)
+	status, err := c.apiStatus(ctx)
 	return status, err == nil
 }
 
@@ -246,7 +291,7 @@ func (c *CLI) start(ctx context.Context) error {
 	if AutostartEnabled(ctx, c.Service, c.Command) {
 		err = StartService(ctx, c.Service, c.Command)
 	} else {
-		err = c.Spawn(c.Executable, "bridge")
+		err = c.Spawn(c.Executable, c.Instance.Args("bridge")...)
 	}
 	if err != nil {
 		return err
@@ -263,7 +308,7 @@ func (c *CLI) stop(ctx context.Context) error {
 		fmt.Fprintln(c.Stdout, "The bridge is not running.")
 		return nil
 	}
-	if err := c.Shutdown(ctx); err != nil {
+	if err := c.shutdown(ctx); err != nil {
 		return err
 	}
 	if !c.waitFor(ctx, false) {
@@ -298,6 +343,10 @@ func (c *CLI) status(ctx context.Context) CLIStatus {
 	s := CLIStatus{
 		Version: version, DataDir: c.DataDir, LogFile: filepath.Join(c.DataDir, logFileName),
 		Autostart: AutostartEnabled(ctx, c.Service, c.Command), State: "stopped",
+	}
+	if address, _ := c.Instance.Address(c.DataDir, false); address != "" {
+		_, port, _ := net.SplitHostPort(address)
+		s.APIPort, _ = strconv.Atoi(port)
 	}
 	if api, ok := c.running(ctx); ok {
 		s.Running, s.State, s.Connected, s.ApproverID = true, api.State, api.Connected, api.ApproverID
@@ -398,17 +447,21 @@ func (c *CLI) link(ctx context.Context, asJSON bool) error {
 	if err := EnsurePrivateDir(c.DataDir); err != nil {
 		return err
 	}
+	address, err := c.Instance.Address(c.DataDir, true)
+	if err != nil {
+		return err
+	}
 	if asJSON {
 		encoder := json.NewEncoder(c.Stdout)
 		answers := bufio.NewScanner(c.Stdin)
-		return c.Link(ctx, c.DataDir, func(e LinkEvent) { encoder.Encode(e) }, func(string) (bool, error) {
+		return c.Link(ctx, c.DataDir, address, func(e LinkEvent) { encoder.Encode(e) }, func(string) (bool, error) {
 			if !answers.Scan() {
 				return false, answers.Err()
 			}
 			return strings.TrimSpace(answers.Text()) == "yes", nil
 		})
 	}
-	return c.Link(ctx, c.DataDir, c.printLinkEvent, func(code string) (bool, error) {
+	return c.Link(ctx, c.DataDir, address, c.printLinkEvent, func(code string) (bool, error) {
 		return c.Console.Confirm("Does your phone show the code " + code + "?")
 	})
 }
@@ -427,8 +480,8 @@ func (c *CLI) printLinkEvent(e LinkEvent) {
 }
 
 // linkDevice links WhatsApp while holding the bridge's port, so no bridge starts meanwhile.
-func linkDevice(ctx context.Context, dataDir string, out func(LinkEvent), confirm func(string) (bool, error)) error {
-	listener, err := ListenLoopback()
+func linkDevice(ctx context.Context, dataDir, address string, out func(LinkEvent), confirm func(string) (bool, error)) error {
+	listener, err := ListenLoopback(address)
 	if err != nil {
 		return errors.New("the bridge is running; stop it first with whatsapp-mcp stop")
 	}
@@ -499,7 +552,7 @@ func (c *CLI) setup(ctx context.Context) error {
 	} else {
 		fmt.Fprintln(c.Stdout, "Not linked yet: run whatsapp-mcp setup again when you are ready.")
 	}
-	fmt.Fprintf(c.Stdout, "\nTo use it from Pi: pi install npm:pi-whatsapp, then run /whatsapp-setup in Pi.\nOther MCP clients: run %q with the argument \"mcp\" over stdio.\n", c.Executable)
+	fmt.Fprintf(c.Stdout, "\nTo use it from Pi: pi install npm:pi-whatsapp, then run /whatsapp-setup in Pi.\nOther MCP clients: run %q with the arguments %q over stdio.\n", c.Executable, strings.Join(c.Instance.Args("mcp"), " "))
 	return nil
 }
 

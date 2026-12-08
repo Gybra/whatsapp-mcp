@@ -17,12 +17,12 @@ import (
 )
 
 func TestParseInstance(t *testing.T) {
-	for _, name := range []string{"work", "a", "acme-2", strings.Repeat("x", 32)} {
+	for _, name := range []string{"work", "a", "acme-2", "a-b-c", strings.Repeat("x", 32)} {
 		if i, err := ParseInstance(name); err != nil || i.Name != name {
 			t.Errorf("%q: %v", name, err)
 		}
 	}
-	for _, name := range []string{"", "default", "Work", "-a", "a-", "a_b", "a.b", "../x", "a/b", strings.Repeat("x", 33), "работа"} {
+	for _, name := range []string{"", "default", "Work", "-a", "a-", "a_b", "a.b", "a--b", "../x", "a/b", strings.Repeat("x", 33), "работа"} {
 		if _, err := ParseInstance(name); err == nil {
 			t.Errorf("%q accepted", name)
 		}
@@ -338,5 +338,37 @@ func TestInstancesAllocatingTogetherGetDistinctPorts(t *testing.T) {
 			t.Fatalf("two instances got %s", address)
 		}
 		seen[address] = true
+	}
+}
+
+// The parent directory is listed literally: pattern characters in it must not hide other instances.
+func TestInstancePortsUnderPatternCharacters(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "data[1]*?", appName)
+	one, two := Instance{Name: "one"}, Instance{Name: "two"}
+	first, err := one.Address(one.DataDir(base), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := two.Address(two.DataDir(base), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatalf("both instances got %s", first)
+	}
+}
+
+func TestCLIHintsNameTheInstance(t *testing.T) {
+	h := newCLIHarness(t)
+	h.run("--instance", "work", "status")
+	if out := h.out.String(); !strings.Contains(out, "whatsapp-mcp --instance work start") || !strings.Contains(out, "whatsapp-mcp --instance work setup") {
+		t.Fatalf("status hints: %q", out)
+	}
+	if code := h.run("--instance", "work", "uninstall"); code != 0 || !strings.Contains(h.out.String(), "whatsapp-mcp --instance work uninstall --purge") {
+		t.Fatalf("uninstall must point to this instance's purge, not the default one's: %d %q", code, h.out.String())
+	}
+	h.run("uninstall")
+	if !strings.Contains(h.out.String(), "(delete it with whatsapp-mcp uninstall --purge)") {
+		t.Fatalf("default hint changed: %q", h.out.String())
 	}
 }

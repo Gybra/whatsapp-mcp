@@ -297,7 +297,7 @@ func (c *CLI) start(ctx context.Context) error {
 		return err
 	}
 	if !c.waitFor(ctx, true) {
-		return errors.New("the bridge did not start; see whatsapp-mcp logs")
+		return errors.New("the bridge did not start; see " + c.Instance.Command("logs"))
 	}
 	fmt.Fprintln(c.Stdout, "The bridge is running.")
 	return nil
@@ -312,7 +312,7 @@ func (c *CLI) stop(ctx context.Context) error {
 		return err
 	}
 	if !c.waitFor(ctx, false) {
-		return errors.New("the bridge did not stop; see whatsapp-mcp logs")
+		return errors.New("the bridge did not stop; see " + c.Instance.Command("logs"))
 	}
 	fmt.Fprintln(c.Stdout, "The bridge stopped.")
 	return nil
@@ -362,11 +362,11 @@ func (c *CLI) printStatus(ctx context.Context, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(c.Stdout).Encode(s)
 	}
-	bridge := "not running (start it with whatsapp-mcp start)"
+	bridge := "not running (start it with " + c.Instance.Command("start") + ")"
 	if s.Running {
 		bridge = "running, " + s.State
 	}
-	linked := "not linked (run whatsapp-mcp setup)"
+	linked := "not linked (run " + c.Instance.Command("setup") + ")"
 	if s.Linked {
 		linked = "linked"
 	}
@@ -419,7 +419,7 @@ func (c *CLI) autostart(ctx context.Context, enable bool) error {
 		if err := DisableAutostart(ctx, c.Service, c.Command); err != nil {
 			return err
 		}
-		fmt.Fprintln(c.Stdout, "Autostart is off and the bridge is stopped. Run whatsapp-mcp start to run it until you log out.")
+		fmt.Fprintln(c.Stdout, "Autostart is off and the bridge is stopped. Run "+c.Instance.Command("start")+" to run it until you log out.")
 		return nil
 	}
 	if err := EnsurePrivateDir(c.DataDir); err != nil {
@@ -442,7 +442,7 @@ func (c *CLI) pairPi() error {
 
 func (c *CLI) link(ctx context.Context, asJSON bool) error {
 	if _, ok := c.running(ctx); ok {
-		return errors.New("the bridge is running; stop it first with whatsapp-mcp stop")
+		return errors.New("the bridge is running; stop it first with " + c.Instance.Command("stop"))
 	}
 	if err := EnsurePrivateDir(c.DataDir); err != nil {
 		return err
@@ -483,7 +483,7 @@ func (c *CLI) printLinkEvent(e LinkEvent) {
 func linkDevice(ctx context.Context, dataDir, address string, out func(LinkEvent), confirm func(string) (bool, error)) error {
 	listener, err := ListenLoopback(address)
 	if err != nil {
-		return errors.New("the bridge is running; stop it first with whatsapp-mcp stop")
+		return errors.New("this account's bridge is running; stop it first")
 	}
 	defer listener.Close()
 	logFile, err := openLogFile(dataDir)
@@ -550,7 +550,7 @@ func (c *CLI) setup(ctx context.Context) error {
 			return err
 		}
 	} else {
-		fmt.Fprintln(c.Stdout, "Not linked yet: run whatsapp-mcp setup again when you are ready.")
+		fmt.Fprintln(c.Stdout, "Not linked yet: run "+c.Instance.Command("setup")+" again when you are ready.")
 	}
 	fmt.Fprintf(c.Stdout, "\nTo use it from Pi: pi install npm:pi-whatsapp, then run /whatsapp-setup in Pi.\nOther MCP clients: run %q with the arguments %q over stdio.\n", c.Executable, strings.Join(c.Instance.Args("mcp"), " "))
 	return nil
@@ -581,7 +581,7 @@ func (c *CLI) uninstall(ctx context.Context, purge bool) error {
 		}
 		fmt.Fprintln(c.Stdout, "Data deleted. Also remove this computer under Linked devices in WhatsApp on your phone.")
 	} else {
-		fmt.Fprintln(c.Stdout, "Data kept in "+c.DataDir+" (delete it with whatsapp-mcp uninstall --purge).")
+		fmt.Fprintln(c.Stdout, "Data kept in "+c.DataDir+" (delete it with "+c.Instance.Command("uninstall", "--purge")+").")
 	}
 	fmt.Fprintln(c.Stdout, "The executable "+c.Executable+" was not removed.")
 	return nil
@@ -589,7 +589,7 @@ func (c *CLI) uninstall(ctx context.Context, purge bool) error {
 
 func (c *CLI) importLegacy(ctx context.Context, source string) error {
 	if _, ok := c.running(ctx); ok {
-		return errors.New("stop the bridge first with whatsapp-mcp stop")
+		return errors.New("stop the bridge first with " + c.Instance.Command("stop"))
 	}
 	if err := ImportLegacy(source, c.DataDir, c.Console); err != nil {
 		return err

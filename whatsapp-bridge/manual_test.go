@@ -55,7 +55,7 @@ func TestManualDryRunBridge(t *testing.T) {
 		Status:         func() RuntimeStatus { return RuntimeStatus{State: "online", Connected: true} },
 	}, approvals, func(ctx context.Context, in SendInput) (FrozenDraft, error) { return FreezeSend(ctx, dataDir, in) },
 		dryRunSender{}, &storeReads{MessageStore: demo})
-	listener, err := ListenLoopback()
+	listener, err := ListenLoopback(apiAddress)
 	if err != nil {
 		t.Fatal(err)
 	}

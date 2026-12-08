@@ -157,7 +157,7 @@ func toolError(err error, sending bool) error {
 	case errors.Is(err, ErrClosed):
 		message = "WhatsApp is not connected right now."
 	case errors.Is(err, ErrBridgeUnreachable):
-		message = "The WhatsApp bridge is not running; ask the user to start it with whatsapp-mcp start."
+		message = "The WhatsApp bridge is not running; ask the user to start it with whatsapp-mcp start (with --instance NAME before start for an account other than the default)."
 	case errors.Is(err, ErrMediaNotFound):
 		message = "That file is not in the bridge's outbox, or the media is no longer available."
 	case errors.Is(err, ErrUnsupportedMedia):

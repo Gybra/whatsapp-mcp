@@ -77,7 +77,15 @@ whatsapp-mcp logs [-n LINES]
 whatsapp-mcp autostart enable|disable
 whatsapp-mcp uninstall [--purge]
 whatsapp-mcp mcp                 MCP server over stdio, for MCP clients
+
+Any command: whatsapp-mcp --instance NAME <command>, for another account
 ```
+
+## Several WhatsApp accounts
+
+Each WhatsApp account needs its own bridge. Put `--instance NAME` before any command to use another account, for example `whatsapp-mcp --instance work setup`. The name uses lowercase letters, digits and hyphens. Without the flag, whatsapp-mcp uses the default account, exactly as before.
+
+Each instance has its own data directory next to the default one (`whatsapp-mcp-work`), its own autostart service and its own local port. The default account uses port 8080. An instance takes the first free port from 8100 to 8199 the first time it runs, records it in its data directory and keeps it. `status --json` shows it as `api_port`. An MCP client runs `whatsapp-mcp --instance work mcp`.
 
 ## Autostart
 
@@ -86,6 +94,8 @@ Autostart is optional and off unless you turn it on. It uses your system's per-u
 - **macOS:** a LaunchAgent in `~/Library/LaunchAgents/io.github.gybra.whatsapp-mcp.plist`.
 - **Linux:** a systemd user unit, `~/.config/systemd/user/whatsapp-mcp.service`. It runs while you are logged in. To keep it running after you log out, enable lingering yourself with `loginctl enable-linger`. Without systemd, run `whatsapp-mcp start` after logging in.
 - **Windows:** a Task Scheduler task named `whatsapp-mcp` that starts at logon.
+
+An instance's service has the instance name appended: `io.github.gybra.whatsapp-mcp.work`, `whatsapp-mcp-work.service`, `whatsapp-mcp-work`.
 
 After a crash the service manager restarts the bridge, with a delay to avoid restart loops. `whatsapp-mcp stop` stops it until the next login or `start`. `whatsapp-mcp autostart disable` removes the service.
 
@@ -129,7 +139,7 @@ Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 ## Troubleshooting
 
 - **`whatsapp-mcp status` says not running:** run `whatsapp-mcp start`, then `whatsapp-mcp logs`.
-- **Port 8080 already in use:** another program, or a bridge from the original project, uses it. Stop it and start again.
+- **Port 8080 already in use:** another program, or a bridge from the original project, uses it. Stop it and start again. For an instance, the port is in its `api-port` file; if another program took it later, stop that program, or delete the file so the instance takes a new port the next time it runs.
 - **Needs action / logged out:** WhatsApp ended the session or another client replaced it. Run `whatsapp-mcp setup` to link again.
 - **Sending says the session is not paired:** in Pi, confirm the pairing question or run `/whatsapp-pair`.
 - **Messages missing after linking:** WhatsApp sends history in batches. Leave the bridge running for a while.

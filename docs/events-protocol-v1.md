@@ -6,7 +6,7 @@ The bridge never acts on an event. Sending still requires an approval for every 
 
 ## Route
 
-`GET /api/events` on the local API (`127.0.0.1:8080`), with the same rules as every other route: bearer token, `Host: 127.0.0.1:8080`, no `Origin` or forwarding headers.
+`GET /api/events` on the local API (`127.0.0.1:8080`, or the port of an instance, shown as `api_port` by `status --json`), with the same rules as every other route: bearer token, `Host` equal to that address, no `Origin` or forwarding headers.
 
 The response is `200` with `Content-Type: application/x-ndjson`: one JSON object per line, flushed as it happens, for as long as the connection stays open.
 

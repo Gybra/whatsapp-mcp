@@ -431,7 +431,7 @@ func TestListenerLoopback(t *testing.T) {
 			t.Errorf("%s accepted", bad)
 		}
 	}
-	l, err = ListenLoopback()
+	l, err = ListenLoopback(apiAddress)
 	if errors.Is(err, syscall.EADDRINUSE) {
 		t.Skip("port 8080 is in use on this machine")
 	}

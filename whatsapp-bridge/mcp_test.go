@@ -26,7 +26,7 @@ import (
 func TestMain(m *testing.M) {
 	if url := os.Getenv("WHATSAPP_MCP_TEST_BRIDGE"); url != "" {
 		token, _ := hex.DecodeString(os.Getenv("WHATSAPP_MCP_TEST_TOKEN"))
-		client := NewBridgeClient(token)
+		client := NewBridgeClient(apiAddress, token)
 		client.baseURL = url
 		if err := RunMCP(context.Background(), client, os.TempDir()); err != nil {
 			os.Exit(1)
@@ -60,7 +60,7 @@ func newMCPTest(t *testing.T) *mcpTest {
 	a.handler = NewAPI(APIConfig{Token: decodeHex(t, a.token)}, a.manager, fakeFreeze, a.sender, reads)
 	server := httptest.NewServer(a.handler)
 	t.Cleanup(server.Close)
-	client := NewBridgeClient(decodeHex(t, a.token))
+	client := NewBridgeClient(apiAddress, decodeHex(t, a.token))
 	client.baseURL = server.URL
 
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
@@ -259,7 +259,7 @@ func TestClientNoProxyOrRedirect(t *testing.T) {
 	defer bridge.Close()
 	t.Setenv("HTTP_PROXY", elsewhere.URL)
 	t.Setenv("http_proxy", elsewhere.URL)
-	client := NewBridgeClient(bytes.Repeat([]byte{1}, 32))
+	client := NewBridgeClient(apiAddress, bytes.Repeat([]byte{1}, 32))
 	client.baseURL = bridge.URL
 	var out any
 	if err := client.Read(context.Background(), "list_chats", map[string]any{}, &out); err == nil {
@@ -289,7 +289,7 @@ func TestClientNoWriteRetry(t *testing.T) {
 		}
 	}()
 	defer listener.Close()
-	client := NewBridgeClient(bytes.Repeat([]byte{1}, 32))
+	client := NewBridgeClient(apiAddress, bytes.Repeat([]byte{1}, 32))
 	client.baseURL = "http://" + listener.Addr().String()
 	if _, err := client.Send(context.Background(), SendInput{Kind: "text", Recipient: "12025550123", Message: "hi"}, &ApprovalProof{DraftID: "x", SignatureB64: "y"}); !errors.Is(err, ErrSendUncertain) {
 		t.Fatalf("lost response must be reported as uncertain, got %v", err)
@@ -351,7 +351,7 @@ func TestClientResponseLimit(t *testing.T) {
 		w.Write([]byte(`"}`))
 	}))
 	defer huge.Close()
-	client := NewBridgeClient(bytes.Repeat([]byte{1}, 32))
+	client := NewBridgeClient(apiAddress, bytes.Repeat([]byte{1}, 32))
 	client.baseURL = huge.URL
 	var out any
 	if err := client.Read(context.Background(), "search_contacts", map[string]any{"query": "a"}, &out); err == nil {

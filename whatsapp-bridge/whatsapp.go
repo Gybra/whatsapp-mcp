@@ -36,6 +36,7 @@ const (
 type RuntimeConfig struct {
 	DataDir string
 	Logger  *slog.Logger
+	Events  *EventHub // announces new messages and state changes; nil announces nothing
 }
 
 // WASendTransport is the part of the WhatsApp client that sends user-visible messages.
@@ -136,6 +137,7 @@ func NewWhatsAppRuntime(cfg RuntimeConfig, store *MessageStore) (*WhatsAppRuntim
 	if device.ID == nil {
 		r.state = "unpaired"
 	}
+	cfg.Events.Publish(StateEvent{Type: "state", State: r.state, Connected: false})
 	// Reconnect after network problems, never after WhatsApp ended the session.
 	client.EnableAutoReconnect = true
 	client.InitialAutoReconnect = true // also keep retrying when there is no network at startup
@@ -191,8 +193,17 @@ func (r *WhatsAppRuntime) setState(state string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.state != "action_required" || state == "stopped" {
-		r.state = state
+		r.updateState(state)
 	}
+}
+
+// updateState records and announces a state change. The caller holds r.mu, which keeps announcements in order.
+func (r *WhatsAppRuntime) updateState(state string) {
+	if r.state == state {
+		return
+	}
+	r.state = state
+	r.cfg.Events.Publish(StateEvent{Type: "state", State: state, Connected: state == "online"})
 }
 
 func (r *WhatsAppRuntime) Close() error {
@@ -222,7 +233,10 @@ func (r *WhatsAppRuntime) handleEvent(evt any) {
 	case *events.Message:
 		ctx, cancel := context.WithTimeout(context.Background(), eventTimeout)
 		defer cancel()
-		r.storeMessage(ctx, e, "")
+		// Only live messages are announced; history sync would replay old ones.
+		if stored, ok := r.storeMessage(ctx, e, ""); ok {
+			r.cfg.Events.Publish(MessageEvent{Type: "message", ChatJID: stored.ChatJID, ID: stored.ID, Timestamp: stored.Timestamp, IsFromMe: stored.IsFromMe})
+		}
 	case *events.HistorySync:
 		r.storeHistory(e)
 	case *events.OfflineSyncCompleted:
@@ -234,7 +248,7 @@ func (r *WhatsAppRuntime) handleEvent(evt any) {
 // left in place: the user decides whether to pair again.
 func (r *WhatsAppRuntime) endSession(reason string) {
 	r.mu.Lock()
-	r.state = "action_required"
+	r.updateState("action_required")
 	r.mu.Unlock()
 	r.logger.Warn("WhatsApp session needs attention: " + reason)
 	go r.client.Disconnect()
@@ -259,12 +273,12 @@ func (r *WhatsAppRuntime) storeHistory(e *events.HistorySync) {
 	}
 }
 
-// storeMessage records a message under its canonical chat. Content is never logged.
-func (r *WhatsAppRuntime) storeMessage(ctx context.Context, e *events.Message, nameHint string) {
+// storeMessage records a message under its canonical chat and reports whether it stored one. Content is never logged.
+func (r *WhatsAppRuntime) storeMessage(ctx context.Context, e *events.Message, nameHint string) (StoredMessage, bool) {
 	content := messageText(e.Message)
 	media := mediaFields(e.Message)
 	if content == "" && media.MediaType == "" {
-		return
+		return StoredMessage{}, false
 	}
 	chat := r.canonical(ctx, e.Info.Chat)
 	sender := r.canonical(ctx, e.Info.Sender).User
@@ -274,13 +288,15 @@ func (r *WhatsAppRuntime) storeMessage(ctx context.Context, e *events.Message, n
 	name := firstNonEmpty(nameHint, r.chatName(ctx, chat, e.Info.PushName))
 	if err := r.store.StoreChat(ctx, chat.String(), name, e.Info.Timestamp); err != nil {
 		r.logger.Warn("could not store a chat")
-		return
+		return StoredMessage{}, false
 	}
 	media.ID, media.ChatJID, media.Sender, media.Content = e.Info.ID, chat.String(), sender, content
 	media.Timestamp, media.IsFromMe = e.Info.Timestamp, e.Info.IsFromMe
 	if err := r.store.StoreMessage(ctx, media); err != nil {
 		r.logger.Warn("could not store a message")
+		return StoredMessage{}, false
 	}
+	return media, true
 }
 
 // canonical maps a LID to its phone-number JID when WhatsApp has shared the mapping,
@@ -430,7 +446,10 @@ func (r *WhatsAppRuntime) recordOutgoing(ctx context.Context, to types.JID, resp
 	}
 	if err := r.store.StoreMessage(ctx, record); err != nil {
 		r.logger.Warn("could not record a sent message")
+		return
 	}
+	// WhatsApp sends no echo of this device's own messages, so they are announced here.
+	r.cfg.Events.Publish(MessageEvent{Type: "message", ChatJID: record.ChatJID, ID: record.ID, Timestamp: record.Timestamp, IsFromMe: true})
 }
 
 // storedMedia lets whatsmeow download an attachment recorded in the message store.

@@ -50,6 +50,7 @@ type APIConfig struct {
 	RevokeApprover func() error
 	Status         func() RuntimeStatus
 	Shutdown       func() // stops the bridge gracefully; used by `whatsapp-mcp stop`
+	Events         *EventHub
 }
 
 // ReadService answers the read-only tools. Unknown tools and arguments fail with ErrInvalidRequest.
@@ -95,6 +96,7 @@ func NewAPI(cfg APIConfig, approvals *ApprovalManager, freeze func(context.Conte
 	mux.HandleFunc("POST /api/read/{tool}", a.read)
 	mux.HandleFunc("POST /api/download", a.download)
 	mux.HandleFunc("POST /api/shutdown", a.shutdown)
+	mux.HandleFunc("GET /api/events", a.events)
 	return a.guard(mux)
 }
 

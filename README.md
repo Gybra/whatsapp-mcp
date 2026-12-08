@@ -25,6 +25,7 @@ If you try it on Windows, Linux ARM64 or an Intel Mac, please [open an issue](ht
 - **Read:** search contacts, list chats and messages with filters, get the messages around a message, and download received files, including voice messages, to a private folder.
 - **Send:** text messages, files and voice messages, each only after a human approves that exact message.
 - **Run in the background:** optionally start at login, reconnect after network outages, and stop cleanly.
+- **Announce new messages:** local clients can follow new messages and connection changes on the local API, without polling. Events carry identifiers only, never message text. See [docs/events-protocol-v1.md](docs/events-protocol-v1.md).
 
 No agent can send on its own: the bridge refuses any message without a valid approval, whichever program asks.
 

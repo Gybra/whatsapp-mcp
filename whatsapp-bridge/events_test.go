@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -42,42 +43,48 @@ func expectNoLine(t *testing.T, lines <-chan []byte) {
 
 func TestEventHubLimits(t *testing.T) {
 	hub := NewEventHub()
-	var subs []<-chan []byte
+	var subs []Subscription
+	var ends []func()
 	for range maxEventSubscribers {
-		lines, _, err := hub.Subscribe()
+		sub, end, err := hub.Subscribe()
 		if err != nil {
 			t.Fatal(err)
 		}
-		subs = append(subs, lines)
+		subs, ends = append(subs, sub), append(ends, end)
 	}
 	if _, _, err := hub.Subscribe(); !errors.Is(err, ErrBusy) {
 		t.Fatalf("subscriber over the limit: %v", err)
 	}
 
-	// A subscriber that stops reading is disconnected instead of blocking the others.
+	// A subscriber that stops reading is stopped instead of blocking the others...
 	for range eventBuffer + 1 {
-		hub.Publish(StateEvent{Type: "state", State: "online", Connected: true})
+		hub.Publish(MessageEvent{Type: "message", ID: "M"})
 	}
-	for _, lines := range subs {
-		count := 0
-		for range lines {
-			count++
-		}
-		if count != eventBuffer {
-			t.Fatalf("slow subscriber got %d buffered events before being dropped", count)
+	for _, sub := range subs {
+		select {
+		case <-sub.Stop:
+		default:
+			t.Fatal("a full subscriber was not stopped")
 		}
 	}
-	lines, unsubscribe, err := hub.Subscribe()
+	// ...but keeps its slot until its stream really ends.
+	if _, _, err := hub.Subscribe(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a stopped stream that is still open freed its slot: %v", err)
+	}
+	ends[0]()
+	ends[0]() // idempotent
+	sub, end, err := hub.Subscribe()
 	if err != nil {
-		t.Fatalf("dropped subscribers still count: %v", err)
+		t.Fatalf("an ended stream still holds its slot: %v", err)
 	}
-	unsubscribe()
-	unsubscribe() // idempotent
-	if _, ok := <-lines; ok {
-		t.Fatal("unsubscribed channel still open")
-	}
+	end()
 
 	hub.Close()
+	select {
+	case <-sub.Stop:
+	default:
+		t.Fatal("close did not stop the stream")
+	}
 	if _, _, err := hub.Subscribe(); !errors.Is(err, ErrClosed) {
 		t.Fatalf("subscribe after close: %v", err)
 	}
@@ -85,15 +92,35 @@ func TestEventHubLimits(t *testing.T) {
 	nilHub.Publish(StateEvent{}) // must not panic
 }
 
+func TestEventHubStateSnapshot(t *testing.T) {
+	hub := NewEventHub()
+	if sub, end, _ := hub.Subscribe(); sub.State != nil {
+		t.Fatalf("state before any announcement: %s", sub.State)
+	} else {
+		end()
+	}
+	hub.Publish(StateEvent{Type: "state", State: "offline"})
+	hub.Publish(StateEvent{Type: "state", State: "online", Connected: true})
+	hub.Publish(MessageEvent{Type: "message", ID: "M1"})
+	// The snapshot is the latest state, and nothing older is queued behind it.
+	sub, end, _ := hub.Subscribe()
+	defer end()
+	if string(sub.State) != `{"type":"state","state":"online","connected":true}`+"\n" {
+		t.Fatalf("snapshot: %s", sub.State)
+	}
+	expectNoLine(t, sub.Lines)
+}
+
 func TestRuntimeAnnouncesLiveMessagesAndStates(t *testing.T) {
 	runtime, _ := newTestRuntime(t, nil)
 	hub := NewEventHub()
 	runtime.cfg.Events = hub
-	lines, unsubscribe, err := hub.Subscribe()
+	sub, unsubscribe, err := hub.Subscribe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unsubscribe()
+	lines := sub.Lines
 
 	runtime.handleEvent(&events.Connected{})
 	if got := nextLine(t, lines); got != `{"type":"state","state":"online","connected":true}`+"\n" {
@@ -123,6 +150,24 @@ func TestRuntimeAnnouncesLiveMessagesAndStates(t *testing.T) {
 	}
 	runtime.handleEvent(&events.Disconnected{}) // action_required sticks until stopped
 	expectNoLine(t, lines)
+}
+
+func TestRuntimeAnnouncesOwnSends(t *testing.T) {
+	runtime, _ := newTestRuntime(t, nil)
+	hub := NewEventHub()
+	runtime.cfg.Events = hub
+	sub, unsubscribe, _ := hub.Subscribe()
+	defer unsubscribe()
+	// WhatsApp sends no echo of this device's messages, so the bridge announces what it sent.
+	runtime.recordOutgoing(context.Background(), adaPN, whatsmeow.SendResponse{ID: "3EB0SENT", Timestamp: t0}, StoredMessage{Content: "secret reply"})
+	line := nextLine(t, sub.Lines)
+	var message MessageEvent
+	if strings.Contains(line, "secret reply") || json.Unmarshal([]byte(line), &message) != nil {
+		t.Fatalf("sent event: %s", line)
+	}
+	if message != (MessageEvent{Type: "message", ChatJID: adaPN.String(), ID: "3EB0SENT", Timestamp: t0, IsFromMe: true}) {
+		t.Fatalf("sent event: %+v", message)
+	}
 }
 
 func TestAPIEventStream(t *testing.T) {
@@ -198,11 +243,23 @@ func TestEventStreamDoesNotDelayShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	if line, _ := bufio.NewReader(res.Body).ReadString('\n'); !strings.Contains(line, `"type":"state"`) {
+	reader := bufio.NewReader(res.Body)
+	if line, _ := reader.ReadString('\n'); !strings.Contains(line, `"type":"state"`) {
 		t.Fatalf("stream not open: %q", line)
 	}
 	start := time.Now()
 	cancel()
+	// The stream itself must end, not only the listener.
+	eof := make(chan error, 1)
+	go func() { _, err := reader.ReadString('\n'); eof <- err }()
+	select {
+	case err := <-eof:
+		if err == nil || time.Since(start) > 2*time.Second {
+			t.Fatalf("stream after cancellation: %v after %s", err, time.Since(start))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the event stream stayed open after the bridge stopped")
+	}
 	select {
 	case err := <-done:
 		if err != nil || time.Since(start) > 2*time.Second {

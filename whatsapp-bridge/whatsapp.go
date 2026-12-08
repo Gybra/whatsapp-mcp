@@ -137,6 +137,7 @@ func NewWhatsAppRuntime(cfg RuntimeConfig, store *MessageStore) (*WhatsAppRuntim
 	if device.ID == nil {
 		r.state = "unpaired"
 	}
+	cfg.Events.Publish(StateEvent{Type: "state", State: r.state, Connected: false})
 	// Reconnect after network problems, never after WhatsApp ended the session.
 	client.EnableAutoReconnect = true
 	client.InitialAutoReconnect = true // also keep retrying when there is no network at startup
@@ -445,7 +446,10 @@ func (r *WhatsAppRuntime) recordOutgoing(ctx context.Context, to types.JID, resp
 	}
 	if err := r.store.StoreMessage(ctx, record); err != nil {
 		r.logger.Warn("could not record a sent message")
+		return
 	}
+	// WhatsApp sends no echo of this device's own messages, so they are announced here.
+	r.cfg.Events.Publish(MessageEvent{Type: "message", ChatJID: record.ChatJID, ID: record.ID, Timestamp: record.Timestamp, IsFromMe: true})
 }
 
 // storedMedia lets whatsmeow download an attachment recorded in the message store.

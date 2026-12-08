@@ -23,7 +23,7 @@ The first line always reports the current state. Fields are exactly as listed.
 | `type` | Fields | Sent when |
 |---|---|---|
 | `state` | `state` (`unpaired`, `connecting`, `online`, `offline`, `action_required`, `stopped`), `connected` (boolean) | First line, then whenever the state changes |
-| `message` | `chat_jid`, `id`, `timestamp` (RFC 3339), `is_from_me` (boolean) | A live message (text or media) was stored. Messages replayed by WhatsApp's history sync are not announced. Reactions and other messages the bridge does not store are not announced. |
+| `message` | `chat_jid`, `id`, `timestamp` (RFC 3339), `is_from_me` (boolean) | A live message (text or media) was stored, including the messages this bridge sent. Messages replayed by WhatsApp's history sync are not announced. Reactions and other messages the bridge does not store are not announced. |
 | `ping` | – | Every 25 seconds without other events, so a client can detect a dead connection |
 
 ```
@@ -37,5 +37,6 @@ The first line always reports the current state. Fields are exactly as listed.
 ## Delivery
 
 - Events are not stored or replayed. A client that was disconnected misses what happened meanwhile and catches up with the read tools after it reconnects.
-- A client that does not read fast enough (64 pending events) is disconnected instead of slowing the bridge down. It reconnects and catches up the same way.
+- The first `state` line is the latest state: no older state follows it.
+- A client that does not read fast enough (64 pending events) is disconnected instead of slowing the bridge down; its pending events are dropped. It reconnects and catches up the same way.
 - When the bridge stops, every stream ends.

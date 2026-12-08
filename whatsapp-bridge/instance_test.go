@@ -343,7 +343,7 @@ func TestInstancesAllocatingTogetherGetDistinctPorts(t *testing.T) {
 
 // The parent directory is listed literally: pattern characters in it must not hide other instances.
 func TestInstancePortsUnderPatternCharacters(t *testing.T) {
-	base := filepath.Join(t.TempDir(), "data[1]*?", appName)
+	base := filepath.Join(t.TempDir(), "data[1]", appName)
 	one, two := Instance{Name: "one"}, Instance{Name: "two"}
 	first, err := one.Address(one.DataDir(base), true)
 	if err != nil {

@@ -45,7 +45,8 @@ func runBridge(ctx context.Context, dataDir string, stderr io.Writer, ready func
 		return err
 	}
 	defer store.Close()
-	runtime, err := NewWhatsAppRuntime(RuntimeConfig{DataDir: dataDir, Logger: logger}, store)
+	events := NewEventHub()
+	runtime, err := NewWhatsAppRuntime(RuntimeConfig{DataDir: dataDir, Logger: logger, Events: events}, store)
 	if err != nil {
 		listener.Close()
 		return err
@@ -56,11 +57,15 @@ func runBridge(ctx context.Context, dataDir string, stderr io.Writer, ready func
 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	// Ending the event streams lets the HTTP server shut down without waiting for them.
+	closeEvents := context.AfterFunc(ctx, events.Close)
+	defer closeEvents()
 	handler := NewAPI(APIConfig{
 		Token:          token,
 		RevokeApprover: func() error { return RevokeApprover(dataDir) },
 		Status:         runtime.Status,
 		Shutdown:       stop,
+		Events:         events,
 	}, approvals, func(ctx context.Context, in SendInput) (FrozenDraft, error) { return FreezeSend(ctx, dataDir, in) }, runtime, runtime)
 
 	switch err := runtime.Connect(ctx); {
